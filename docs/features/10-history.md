@@ -20,6 +20,7 @@
 | `testcase` | TestCase 生成（Lark / PDF / Google Docs）|
 | `imagerecon` | ImageRecon 週報解析 |
 | `osm-components` | OSM 元件版本同步 |
+| `jackpot` | Jackpot 監控暫停／恢復後端輪詢（v5.95.0）|
 | `luckylink-components` | LuckyLink 元件版本同步 |
 | `luckylink-protocol-versions` | LuckyLink SAS/MML/G2S 版本統計 |
 | `toppath-components` | Toppath 元件版本同步 |

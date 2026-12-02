@@ -1366,9 +1366,38 @@ function jpRoleOf(gameid: string, level: JpLevel): WatchRole {
 
 let jpPolling = false
 
+/**
+ * 後端輪詢總開關（存 DB settings，重啟後維持）。
+ * 暫停時整輪不跑：不抓獎池、不刷 list.json、不推 Lark。
+ */
+const JP_PAUSE_KEY = 'jackpot_poll_paused'
+interface JpPauseInfo { paused: boolean; at: string | null; by: string | null }
+function readJpPause(): JpPauseInfo {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(JP_PAUSE_KEY) as { value?: string } | undefined
+  if (!row?.value) return { paused: false, at: null, by: null }
+  try {
+    const v = JSON.parse(row.value) as Partial<JpPauseInfo>
+    return { paused: v.paused === true, at: v.at ?? null, by: v.by ?? null }
+  } catch {
+    return { paused: false, at: null, by: null }
+  }
+}
+let jpPause: JpPauseInfo = readJpPause()
+/**
+ * 輪次代號：暫停、切 channel 時遞增。已經在路上的那一輪每次 await 回來都要比對，
+ * 不一樣就整輪丟掉——不回寫畫面、不推 Lark（CodeX：只在開頭 return 擋不住途中那一輪）。
+ */
+let jpGen = 0
+/** 恢復／切 channel 時剛好有一輪在跑，等它結束後補跑一輪，不然會被 jpPolling 吞掉 */
+let jpRerun = false
+
 async function runJackpotPoll() {
-  if (jpPolling) return
+  if (jpPause.paused) return
+  if (jpPolling) { jpRerun = true; return }
   jpPolling = true
+  jpRerun = false
+  const gen = jpGen
+  const stale = () => gen !== jpGen || jpPause.paused
   const now = new Date()
   const timeStr = now.toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })
   jpState.lastAttemptAt = timeStr
@@ -1377,6 +1406,7 @@ async function runJackpotPoll() {
     //    放在後面的話，獎池上游一掛掉（實測就會），畫面上的「門檻來源」會停在「尚未載入」——
     //    兩件不相干的事被綁在一起，看起來像門檻功能壞了。
     await refreshWatchIndex().catch(() => { /* 失敗狀態記在 watchState() 裡 */ })
+    if (stale()) return
     const ws = watchState()
     const watchNever = ws.index === null
     const age = watchAgeMs()
@@ -1397,6 +1427,7 @@ async function runJackpotPoll() {
     if (data?.error === 101 && jpCfCookie) {
       data = await fetchJpData()
     }
+    if (stale()) return
     if (!data) { jpState.lastError = 'upstream error'; return }
     if (!data.games || data.games.length === 0) {
       jpState.lastError = `empty response (error=${data.error ?? '?'})`
@@ -1459,7 +1490,7 @@ async function runJackpotPoll() {
     // 從分母消失，看起來覆蓋得比實際好（CodeX review）
     jpState.coverage = summarizeCoverage(coverageRows)
 
-    if (newAnomalies.length > 0) {
+    if (newAnomalies.length > 0 && !stale()) {
       const webhookUrl = process.env.LARK_WEBHOOK_URL
         ?? `https://open.larksuite.com/open-apis/bot/v2/hook/${process.env.LARK_WEBHOOK_ID}`
       const nowStr = now.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })
@@ -1492,9 +1523,10 @@ async function runJackpotPoll() {
       jpState.larkSentAt = jpState.lastUpdated
     }
   } catch (err) {
-    jpState.lastError = String(err)
+    if (!stale()) jpState.lastError = String(err)
   } finally {
     jpPolling = false
+    if (jpRerun && !jpPause.paused) { jpRerun = false; void runJackpotPoll() }
   }
 }
 
@@ -1539,6 +1571,9 @@ router.get('/api/osm/jackpot/state', (_req, res) => {
     thresholds:      jpState.thresholds,
     coverage:        jpState.coverage,
     watch:           jpState.watch,
+    paused:          jpPause.paused,
+    pausedAt:        jpPause.at,
+    pausedBy:        jpPause.by,
   })
 })
 
@@ -1670,6 +1705,7 @@ router.post('/api/osm/jackpot/channel', (req, res) => {
   if (!channelId) return res.status(400).json({ ok: false, message: 'channelId required' })
   if (channelId !== jpState.channelId) {
     jpState.channelId = channelId
+    jpGen++
     jpState.games = []
     jpState.lastUpdated = null
     jpState.prevValues.clear()
@@ -1677,6 +1713,39 @@ router.post('/api/osm/jackpot/channel', (req, res) => {
     runJackpotPoll()
   }
   res.json({ ok: true, channelId: jpState.channelId })
+})
+
+/**
+ * POST /api/osm/jackpot/polling  { enabled: boolean }
+ * 後端輪詢總開關。暫停＝整輪不跑（不抓獎池、不刷 list.json、不推 Lark），存 DB、重啟後維持。
+ * 恢復時清掉前次數值（停很久後第一輪不會被「單次暴增／位數異常」誤判；絕對門檻照判），
+ * notified 保留——持續中的異常不重送。重複送同一個狀態不動任何東西。
+ */
+router.post('/api/osm/jackpot/polling', (req, res) => {
+  const { enabled } = (req.body ?? {}) as { enabled?: unknown }
+  if (typeof enabled !== 'boolean') return res.status(400).json({ ok: false, message: 'enabled 必須是 true／false' })
+  const wantPaused = !enabled
+  if (wantPaused === jpPause.paused) {
+    return res.json({ ok: true, changed: false, paused: jpPause.paused, pausedAt: jpPause.at, pausedBy: jpPause.by })
+  }
+  const who = getUser(req)
+  const at = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })
+  const next: JpPauseInfo = wantPaused ? { paused: true, at, by: who } : { paused: false, at: null, by: null }
+  // DB 與歷史紀錄同一個 transaction，寫成功才切換執行中的狀態（CodeX）
+  db.transaction(() => {
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(JP_PAUSE_KEY, JSON.stringify(next))
+    addHistory('jackpot', wantPaused ? 'Jackpot 監控：暫停後端輪詢' : 'Jackpot 監控：恢復後端輪詢',
+      wantPaused ? `暫停輪詢（Channel ${jpState.channelId}），不再抓獎池與推 Lark 告警` : `恢復輪詢（Channel ${jpState.channelId}）`,
+      { enabled, channelId: jpState.channelId })
+  })()
+  jpPause = next
+  jpGen++
+  if (!wantPaused) {
+    jpState.prevValues.clear()
+    void runJackpotPoll()
+  }
+  log('info', getClientIP(req), who, wantPaused ? 'Jackpot 監控暫停後端輪詢' : 'Jackpot 監控恢復後端輪詢', `Channel ${jpState.channelId}`)
+  res.json({ ok: true, changed: true, paused: jpPause.paused, pausedAt: jpPause.at, pausedBy: jpPause.by })
 })
 
 /**

@@ -11,6 +11,18 @@
 ### 功能說明
 背景每 15 秒拉取各遊戲的獎池金額（Grand/Major/Minor/Mini/Fortunate），偵測異常時推送 Lark 告警。
 
+### 輪詢總開關（v5.95.0）
+
+頁首「暫停輪詢／恢復輪詢」整個停掉後端輪詢：暫停時不抓獎池、不刷 list.json、不推 Lark，畫面保留暫停前最後一次的數據並標「輪詢已暫停」（誰、何時）。
+
+- 狀態存 DB `settings.jackpot_poll_paused`（JSON：paused／at／by），**重啟後維持暫停**；API `POST /api/osm/jackpot/polling {enabled: boolean}`，`/api/osm/jackpot/state` 多回 `paused`、`pausedAt`、`pausedBy`
+- 只擋開頭不夠（CodeX）：暫停當下正在跑的那一輪也要丟掉 → 輪次代號 `jpGen`，暫停／切 channel 遞增，每次 await 回來、推 Lark 前都比對；已送出的 webhook 無法撤回
+- 恢復：清 `prevValues`（停很久後第一輪不會被「單次暴增／位數異常」誤報，絕對門檻照判），`notified` 保留不重送持續中的異常；剛好有一輪在跑時排補跑（`jpRerun`），不會被 `jpPolling` 吞掉
+- 重複送同一個狀態不動作；DB 與歷史紀錄（feature `jackpot`）同一個 transaction
+- 「重新讀取」（watch-refresh）暫停中仍可用，但只更新 list.json 門檻，不代表獎池有刷新
+
+**操作**：Jackpot 監控 → 頁首「暫停輪詢」（會跳確認）→ 要恢復按「恢復輪詢」。
+
 ### 使用者操作
 | 操作 | 說明 |
 |------|------|
