@@ -107,6 +107,7 @@ const FEATURE_LABELS: Record<string, string> = {
   'jira-comment': 'Jira 批次評論',
   'osm-sync': 'OSM 機台同步',
   'osm-components': 'OSM 元件版本',
+  'jackpot': 'Jackpot 監控',
   'luckylink-components': 'LuckyLink 元件',
   'luckylink-protocol-versions': 'LuckyLink SAS/MML/G2S',
   'toppath-components': 'Toppath 元件',
@@ -148,6 +149,7 @@ const FEATURE_COLORS: Record<string, string> = {
   'jira-comment': '#1d4ed8',
   'osm-sync': '#16a34a',
   'osm-components': '#059669',
+  'jackpot': '#d97706',
   'luckylink-components': '#7c3aed',
   'luckylink-protocol-versions': '#be185d',
   'toppath-components': '#0e7490',
@@ -169,7 +171,7 @@ const FEATURE_COLORS: Record<string, string> = {
 const FEATURE_GROUPS: { label: string; keys: string[] }[] = [
   { label: 'Meegle', keys: ['meegle-batch-create', 'meegle-batch-comment', 'meegle-batch-status', 'meegle-batch-edit', 'meegle-backfill', 'meegle-account', 'jira', 'jira-comment'] },
   { label: 'OSM 版本', keys: ['osm-sync', 'osm-components', 'luckylink-components', 'luckylink-protocol-versions', 'toppath-components', 'osm-alert', 'imagerecon', 'osm-config-compare', 'osm-releases'] },
-  { label: '機台與對帳', keys: ['machine-test', 'ui-screenshot', 'scripted-bet', 'autospin', 'live-ledger', 'meter-reconcile', 'egm-daycount'] },
+  { label: '機台與對帳', keys: ['machine-test', 'ui-screenshot', 'scripted-bet', 'autospin', 'live-ledger', 'meter-reconcile', 'egm-daycount', 'jackpot'] },
   { label: 'Game Show', keys: ['gs-pdf-testcase', 'gs-img-compare', 'gs-logchecker', 'gs-bonusv2'] },
   { label: '文件與其他', keys: ['testcase', 'image-check', 'weekly-report', 'lark-notify'] },
 ]

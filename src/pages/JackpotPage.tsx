@@ -96,6 +96,8 @@ export function JackpotPage() {
   const [lastRequestBody, setLastRequestBody] = useState<string | null>(null)
   const [anomalyLog, setAnomalyLog] = useState<AnomalyRecord[]>([])
   const [larkSentAt, setLarkSentAt] = useState<string | null>(null)
+  const [pause, setPause] = useState<{ paused: boolean; at: string | null; by: string | null }>({ paused: false, at: null, by: null })
+  const [pauseBusy, setPauseBusy] = useState(false)
   // key = 'gameid:level'
   const [thresholds, setThresholds] = useState<Record<string, ThresholdView>>({})
   const [coverage, setCoverage] = useState<CoverageSummary | null>(null)
@@ -142,8 +144,9 @@ export function JackpotPage() {
   const fetchState = useCallback(() => {
     fetch('/api/osm/jackpot/state')
       .then(r => r.json())
-      .then((data: { ok: boolean; channelId: string; games: JackpotGame[]; lastUpdated: string | null; lastAttemptAt: string | null; anomalyLog: AnomalyRecord[]; larkSentAt: string | null; lastError: string | null; lastRequestBody: string | null; thresholds?: Record<string, ThresholdView>; coverage?: CoverageSummary | null; watch?: WatchStatus | null }) => {
+      .then((data: { ok: boolean; channelId: string; games: JackpotGame[]; lastUpdated: string | null; lastAttemptAt: string | null; anomalyLog: AnomalyRecord[]; larkSentAt: string | null; lastError: string | null; lastRequestBody: string | null; thresholds?: Record<string, ThresholdView>; coverage?: CoverageSummary | null; watch?: WatchStatus | null; paused?: boolean; pausedAt?: string | null; pausedBy?: string | null }) => {
         if (!data.ok) return
+        setPause({ paused: data.paused === true, at: data.pausedAt ?? null, by: data.pausedBy ?? null })
         setThresholds(data.thresholds ?? {})
         setCoverage(data.coverage ?? null)
         setWatch(data.watch ?? null)
@@ -158,6 +161,25 @@ export function JackpotPage() {
       })
       .catch(() => {})
   }, [])
+
+  const togglePolling = useCallback(() => {
+    const enabled = pause.paused
+    if (!enabled && !window.confirm('確定要暫停後端輪詢？暫停後不會抓獎池、也不會推 Lark 告警，直到有人按「恢復輪詢」。')) return
+    setPauseBusy(true)
+    fetch('/api/osm/jackpot/polling', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    })
+      .then(r => r.json())
+      .then((d: { ok: boolean; message?: string; paused?: boolean; pausedAt?: string | null; pausedBy?: string | null }) => {
+        if (!d.ok) { window.alert(d.message ?? '切換失敗'); return }
+        setPause({ paused: d.paused === true, at: d.pausedAt ?? null, by: d.pausedBy ?? null })
+        fetchState()
+      })
+      .catch(() => window.alert('切換失敗：連不到伺服器'))
+      .finally(() => setPauseBusy(false))
+  }, [pause.paused, fetchState])
 
   useEffect(() => {
     fetchState()
@@ -324,7 +346,18 @@ export function JackpotPage() {
     <div className="osm-page jp-page">
       {/* 新版（原型 v7）：狀態膠囊＋告警設定搬到頁首右側；版面樣式在 redesign/pages/ops.css */}
       <PageActions className="jp-head-actions">
-        <span className="jp-pill jp-pill--ok">後端監控中</span>
+        {pause.paused
+          ? <span className="jp-pill jp-pill--warn" title={pause.at ? `${pause.by ?? ''} 於 ${pause.at} 暫停` : undefined}>輪詢已暫停</span>
+          : <span className="jp-pill jp-pill--ok">後端監控中</span>}
+        <button
+          type="button"
+          className="btn-ghost jp-btn"
+          disabled={pauseBusy}
+          onClick={togglePolling}
+          title={pause.paused ? '恢復後端每 15 秒輪詢與 Lark 告警' : '整個停掉後端輪詢：不抓獎池、不推 Lark 告警（重啟後仍維持暫停）'}
+        >
+          {pauseBusy ? '切換中…' : pause.paused ? '恢復輪詢' : '暫停輪詢'}
+        </button>
         <button
           type="button"
           className="btn-ghost jp-btn"
@@ -375,7 +408,9 @@ export function JackpotPage() {
         {coverage && (
           <div className="jp-note">覆蓋率以目前監控的 {coverage.games} 款為分母，只算最大池／第二池。接口正常不代表門檻齊全；「無」是來源沒設，不是這次沒抓到。</div>
         )}
-        <div className="jp-note">後端每 15 秒自動拉取一次獎池數據，異常自動推送 Lark 告警（頁面關閉也持續運行）</div>
+        {pause.paused
+          ? <div className="jp-note jp-warn">後端輪詢已暫停{pause.at ? `（${pause.by ?? ''} 於 ${pause.at}）` : ''}：不抓獎池、不推 Lark 告警，下方是暫停前最後一次的數據。按頁首「恢復輪詢」才會繼續。</div>
+          : <div className="jp-note">後端每 15 秒自動拉取一次獎池數據，異常自動推送 Lark 告警（頁面關閉也持續運行）</div>}
 
         <div className="jp-meta">
           {lastAttemptAt
@@ -383,7 +418,7 @@ export function JackpotPage() {
                 最後嘗試：<span className="jp-mono">{lastAttemptAt}</span>
                 {lastUpdated && lastUpdated !== lastAttemptAt && <span className="jp-warn">　上次成功：{lastUpdated}</span>}
                 {lastUpdated === lastAttemptAt && <span className="jp-ok">　成功</span>}
-                {'　'}<span className="jp-ok">後端 15s 輪詢</span>
+                {'　'}{pause.paused ? <span className="jp-warn">輪詢已暫停</span> : <span className="jp-ok">後端 15s 輪詢</span>}
               </span>
             : <span className="jp-dim">正在連線中...</span>
           }
