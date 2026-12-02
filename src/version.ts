@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.95.0'
+export const APP_VERSION = '5.95.1'
 
 export interface ChangelogEntry {
   version: string
@@ -7,6 +7,7 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.95.1', date: '2026-12-02', changes: ['fix(Jackpot 監控)：CodeX 複審 36bfe45——[P1] 輪詢開關端點補驗 jackpot 頁權限（原本只驗登入，沒權限的帳號也能停掉全站監控）；[P2] 操作者改用登入 session 身分並明確帶進歷史紀錄（原本 getUser 讀客戶端 header 可冒名）；[P2] 第一次抓獎池回來就檢查是否已暫停，暫停後不再發 error 101 重試'] },
   { version: '5.95.0', date: '2026-12-02', changes: ['feat(Jackpot 監控)：頁首加「暫停輪詢／恢復輪詢」總開關（Lark 使用者要求整個停掉輪詢）——暫停時後端整輪不跑：不抓獎池、不刷 list.json、不推 Lark；狀態存 DB settings（jackpot_poll_paused），重啟後維持；POST /api/osm/jackpot/polling {enabled}，/state 多回 paused／pausedAt／pausedBy；切換寫歷史紀錄 feature=jackpot', 'CodeX 審設計後補：輪次代號（暫停／切 channel 遞增），途中那一輪每次 await 回來比對、不一致整輪丟掉，不回寫也不推 Lark；恢復時剛好有一輪在跑會排補跑；恢復只清前次數值（避免暴增／位數誤報，絕對門檻照判），notified 保留不重送；重複送同狀態不動作；DB 與歷史同一個 transaction'] },
   { version: '5.94.1', date: '2026-11-26', changes: ['fix(OSM 環境導航)：CodeX 複審 bf939c2 兩項 P2——敲的當下屬於哪一週改用伺服器時間校準（API 多回 serverNow／nextResetAt），過了週一 00:00 還沒同步的分頁不會把新敲的算進上週；離開頁面時用 keepalive 把還沒送的功德送掉（路上那批沿用原 batchId）'] },
   { version: '5.94.0', date: '2026-11-26', changes: ['feat(OSM 環境導航)：銀月功德改成全員共用的每週計數（存 DB，新表 osm_env_nav_merit／osm_env_nav_merit_batch，GET /api/osm-env-nav/merit、POST /api/osm-env-nav/merit/hit，驗登入＋osm-env-nav 權限）；本週合計滿 30 才變人形、不能手動切換，型態切換鈕與「點角色變身」拿掉；週一 00:00（台北）歸零回狐形', 'CodeX 確認的設計：累加用原子 UPSERT、批次 batchId 去重與累加同一個 transaction、批次所屬的週由前端帶（只收本週與上週）、變身只看伺服器確認值、固定 400ms 送出一批最多 20、每帳號每分鐘上限 300；冒煙 scripts/ui-checks/osm-env-nav-merit-smoke.mjs'] },

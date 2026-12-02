@@ -11,13 +11,14 @@ import { parseServerCfgSource } from '../../shared/server-cfg-parse.js'
 import { safeFetch, assertSafeUrl } from '../lib/safe-fetch.js'
 import { encryptSecret, decryptSecret } from '../secret-crypto.js'
 import { safeEqualString } from '../pin-hash.js'
-import { requireAdminMw } from '../auth-session.js'
+import { requireAdminMw, getAuthAccount } from '../auth-session.js'
 import { chromium } from 'playwright'
 import { fetchAllGMList } from '../lib/pinus-client.js'
 import { refreshWatchIndex, watchState, watchAgeMs, lookupWatchEntry } from '../lib/osm-watch.js'
 import { resolveJpThreshold, describeThreshold, summarizeCoverage, type CoverageRow, type ResolvedThreshold, type WatchRole } from '../lib/jp-threshold.js'
 import {
   db,
+  accountHasPermission,
   addHistory,
   getClientIP,
   getUser,
@@ -1422,6 +1423,7 @@ async function runJackpotPoll() {
     }
 
     let data = await fetchJpData()
+    if (stale()) return
     // error 101 on first attempt — we may have just received a fresh __cf_bm cookie;
     // retry once immediately with that cookie
     if (data?.error === 101 && jpCfCookie) {
@@ -1722,13 +1724,19 @@ router.post('/api/osm/jackpot/channel', (req, res) => {
  * notified 保留——持續中的異常不重送。重複送同一個狀態不動任何東西。
  */
 router.post('/api/osm/jackpot/polling', (req, res) => {
+  // 全站 middleware 只驗登入；停掉的是全站監控，要有 jackpot 頁權限（CodeX P1）。
+  // 身分只認登入 session，不用 getUser(req)——那是客戶端 header，可以冒名（CodeX P2）
+  const acc = getAuthAccount(req)
+  if (!acc) return res.status(401).json({ ok: false, message: '請先登入' })
+  if (!accountHasPermission(acc.email, acc.role, 'jackpot')) return res.status(403).json({ ok: false, message: '沒有「Jackpot 監控」的權限' })
   const { enabled } = (req.body ?? {}) as { enabled?: unknown }
   if (typeof enabled !== 'boolean') return res.status(400).json({ ok: false, message: 'enabled 必須是 true／false' })
   const wantPaused = !enabled
   if (wantPaused === jpPause.paused) {
     return res.json({ ok: true, changed: false, paused: jpPause.paused, pausedAt: jpPause.at, pausedBy: jpPause.by })
   }
-  const who = getUser(req)
+  const who = acc.label || acc.email
+  const operator = { key: acc.email, name: acc.label || acc.email }
   const at = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })
   const next: JpPauseInfo = wantPaused ? { paused: true, at, by: who } : { paused: false, at: null, by: null }
   // DB 與歷史紀錄同一個 transaction，寫成功才切換執行中的狀態（CodeX）
@@ -1736,7 +1744,7 @@ router.post('/api/osm/jackpot/polling', (req, res) => {
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(JP_PAUSE_KEY, JSON.stringify(next))
     addHistory('jackpot', wantPaused ? 'Jackpot 監控：暫停後端輪詢' : 'Jackpot 監控：恢復後端輪詢',
       wantPaused ? `暫停輪詢（Channel ${jpState.channelId}），不再抓獎池與推 Lark 告警` : `恢復輪詢（Channel ${jpState.channelId}）`,
-      { enabled, channelId: jpState.channelId })
+      { enabled, channelId: jpState.channelId }, { operator })
   })()
   jpPause = next
   jpGen++
